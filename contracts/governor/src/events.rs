@@ -1,6 +1,6 @@
 use soroban_sdk::{Address, Bytes, BytesN, Env, String, Symbol, Vec};
 
-use crate::{GovernorSettings, Proposal, VoteSupport};
+use crate::{GovernorSettings, Proposal, VoteSupport, VotingStrategy};
 
 pub const PROPOSAL_CREATED_TOPIC: &str = "ProposalCreated";
 pub const PAUSED_TOPIC: &str = "Paused";
@@ -19,6 +19,8 @@ pub const EFFECTIVE_THRESHOLD_CHANGED_TOPIC: &str = "EffectiveThresholdChanged";
 pub const VOTE_COMMITTED_TOPIC: &str = "VoteCommitted";
 pub const VOTE_REVEALED_TOPIC: &str = "VoteRevealed";
 pub const COMMIT_PHASE_STARTED_TOPIC: &str = "CommitPhaseStarted";
+pub const VOTING_STRATEGY_UPDATED_TOPIC: &str = "VotingStrategyUpdated";
+pub const ORACLE_UPDATED_TOPIC: &str = "OracleUpdated";
 
 #[derive(Clone)]
 #[soroban_sdk::contracttype]
@@ -374,5 +376,44 @@ pub fn emit_commit_phase_started(
     env.events().publish(
         (Symbol::new(env, COMMIT_PHASE_STARTED_TOPIC), proposal_id),
         (commit_deadline, reveal_deadline),
+    );
+}
+
+#[derive(Clone)]
+#[soroban_sdk::contracttype]
+pub struct VotingStrategyUpdatedEvent {
+    pub strategy: VotingStrategy,
+}
+
+pub fn emit_voting_strategy_updated(env: &Env, strategy: &VotingStrategy) {
+    env.events().publish(
+        (Symbol::new(env, VOTING_STRATEGY_UPDATED_TOPIC),),
+        VotingStrategyUpdatedEvent {
+            strategy: strategy.clone(),
+        },
+    );
+}
+
+#[derive(Clone)]
+#[soroban_sdk::contracttype]
+pub struct OracleUpdatedEvent {
+    pub oracle: Option<Address>,
+    pub min_quorum_usd: i128,
+    pub use_dynamic: bool,
+}
+
+pub fn emit_oracle_updated(
+    env: &Env,
+    oracle: Option<Address>,
+    min_quorum_usd: i128,
+    use_dynamic: bool,
+) {
+    env.events().publish(
+        (Symbol::new(env, ORACLE_UPDATED_TOPIC),),
+        OracleUpdatedEvent {
+            oracle,
+            min_quorum_usd,
+            use_dynamic,
+        },
     );
 }

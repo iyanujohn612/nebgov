@@ -1359,7 +1359,7 @@ fn test_quorum_denominator_boundary_values() {
 /// Governance must remain operational while paused so the DAO can still act
 /// (e.g., vote to unpause or pass emergency proposals).
 #[test]
-fn test_pause_blocks_propose() {
+fn test_pause_does_not_block_propose() {
     let env = Env::default();
     env.mock_all_auths_allowing_non_root_auth();
 
@@ -1451,7 +1451,7 @@ fn test_pause_blocks_propose() {
 /// Voting must remain operational while paused so the DAO can cast votes on
 /// in-flight proposals (e.g., an emergency unpause proposal).
 #[test]
-fn test_pause_blocks_cast_vote() {
+fn test_pause_does_not_block_cast_vote() {
     let env = Env::default();
     env.mock_all_auths_allowing_non_root_auth();
 

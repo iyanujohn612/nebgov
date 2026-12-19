@@ -15,6 +15,7 @@ export function readGovernorConfig(): GovernorConfig | null {
   const votingRewardsAddress = process.env.NEXT_PUBLIC_VOTING_REWARDS_ADDRESS;
   const network = (process.env.NEXT_PUBLIC_NETWORK || "testnet") as Network;
   const rpcUrl = process.env.NEXT_PUBLIC_RPC_URL;
+  const simulationAccount = process.env.NEXT_PUBLIC_SIMULATION_ACCOUNT;
 
   if (!governorAddress || !timelockAddress || !votesAddress) return null;
 
@@ -25,6 +26,7 @@ export function readGovernorConfig(): GovernorConfig | null {
     network,
     backendUrl: backendBaseUrl(),
     ...(rpcUrl ? { rpcUrl } : {}),
+    ...(simulationAccount ? { simulationAccount } : {}),
     ...(coSponsorshipAddress ? { coSponsorshipAddress } : {}),
     ...(convictionVotingAddress ? { convictionVotingAddress } : {}),
     ...(signalAnchorAddress ? { signalAnchorAddress } : {}),

@@ -92,7 +92,7 @@ printf '\n'
 # ---- TokenVotes --------------------------------------------------------
 info "TokenVotes (${TOKEN_VOTES_ADDRESS:-<not set>})"
 check "  token_votes.admin" \
-  "$(query "${TOKEN_VOTES_ADDRESS:-}" admin)" \
+  "$(query "${TOKEN_VOTES_ADDRESS:-}" get_admin)" \
   "\"${DEPLOYER_ADDR}\""
 
 # ---- Timelock ----------------------------------------------------------
@@ -118,6 +118,9 @@ check "  governor.quorum_numerator" \
 check "  governor.proposal_threshold" \
   "$(query "${GOVERNOR_ADDRESS:-}" proposal_threshold)" \
   "${PROPOSAL_THRESHOLD:-100000000}"
+check "  governor.proposal_grace_period" \
+  "$(query "${GOVERNOR_ADDRESS:-}" proposal_grace_period)" \
+  "${PROPOSAL_GRACE_PERIOD:-120960}"
 
 # ---- Treasury ----------------------------------------------------------
 info "Treasury (${TREASURY_ADDRESS:-<not set>})"
@@ -145,8 +148,8 @@ fi
 
 # ---- Liquidity ---------------------------------------------------------
 info "Liquidity (${LIQUIDITY_ADDRESS:-<not set>})"
-check "  liquidity.governor" \
-  "$(query "${LIQUIDITY_ADDRESS:-}" governor)" \
+check "  liquidity.admin" \
+  "$(query "${LIQUIDITY_ADDRESS:-}" get_admin)" \
   "\"${DEPLOYER_ADDR}\""
 
 # ---- OptimisticGovernor -------------------------------------------------
@@ -172,11 +175,6 @@ info "VoteEscrow (${VOTE_ESCROW_ADDRESS:-<not set>})"
 check_initialized "  vote_escrow.admin" \
   "$(query "${VOTE_ESCROW_ADDRESS:-}" admin)"
 
-# ---- VotingRewards -------------------------------------------------------
-info "VotingRewards (${VOTING_REWARDS_ADDRESS:-<not set>})"
-check_initialized "  voting_rewards.total_pool" \
-  "$(query "${VOTING_REWARDS_ADDRESS:-}" total_pool)"
-
 # ---- ProposalBonds -------------------------------------------------------
 info "ProposalBonds (${PROPOSAL_BONDS_ADDRESS:-<not set>})"
 PROPOSAL_BONDS_SETTINGS="$(query "${PROPOSAL_BONDS_ADDRESS:-}" get_settings)"
@@ -189,18 +187,18 @@ fi
 
 # ---- CoSponsorship -------------------------------------------------------
 info "CoSponsorship (${CO_SPONSORSHIP_ADDRESS:-<not set>})"
-check_initialized "  co_sponsorship.admin" \
-  "$(query "${CO_SPONSORSHIP_ADDRESS:-}" admin)"
+check_initialized "  co_sponsorship.get_admin" \
+  "$(query "${CO_SPONSORSHIP_ADDRESS:-}" get_admin)"
 
 # ---- TokenVotesWrapper ---------------------------------------------------
 info "TokenVotesWrapper (${WRAPPER_ADDRESS:-<not set>})"
-check_initialized "  token_votes_wrapper.admin" \
-  "$(query "${WRAPPER_ADDRESS:-}" admin)"
+check_initialized "  token_votes_wrapper.get_admin" \
+  "$(query "${WRAPPER_ADDRESS:-}" get_admin)"
 
 # ---- GovernorFactory -----------------------------------------------------
 info "GovernorFactory (${FACTORY_ADDRESS:-<not set>})"
-check_initialized "  governor_factory.admin" \
-  "$(query "${FACTORY_ADDRESS:-}" admin)"
+check_initialized "  governor_factory.get_admin" \
+  "$(query "${FACTORY_ADDRESS:-}" get_admin)"
 
 # ---- VotingRewards -------------------------------------------------------
 info "VotingRewards (${VOTING_REWARDS_ADDRESS:-<not set>})"
@@ -210,6 +208,21 @@ if [[ "$VOTING_REWARDS_ADMIN" != "ERROR" ]]; then
   check "  voting_rewards.admin" \
     "$VOTING_REWARDS_ADMIN" \
     "\"${GOVERNOR_ADDRESS:-}\""
+fi
+
+# ---- GuardianCouncil -------------------------------------------------------
+info "GuardianCouncil (${GUARDIAN_COUNCIL_ADDRESS:-<not set>})"
+check_initialized "  guardian_council.admin" \
+  "$(query "${GUARDIAN_COUNCIL_ADDRESS:-}" admin)"
+
+# ---- TreasuryStreams -------------------------------------------------------
+info "TreasuryStreams (${TREASURY_STREAMS_ADDRESS:-<not set>})"
+TREASURY_STREAMS_ADMIN="$(query "${TREASURY_STREAMS_ADDRESS:-}" admin)"
+check_initialized "  treasury_streams.admin" "$TREASURY_STREAMS_ADMIN"
+if [[ "$TREASURY_STREAMS_ADMIN" != "ERROR" ]]; then
+  check_contains "  treasury_streams.admin_is_treasury" \
+    "$TREASURY_STREAMS_ADMIN" \
+    "${TREASURY_ADDRESS:-}"
 fi
 
 printf '\n'

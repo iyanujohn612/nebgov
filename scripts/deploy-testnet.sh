@@ -109,7 +109,7 @@ cargo build --release --target wasm32v1-none --manifest-path "$ROOT_DIR/Cargo.to
 ok "WASM build complete"
 
 # Verify expected artefacts exist
-for wasm in sorogov_token_votes sorogov_timelock sorogov_governor sorogov_treasury sorogov_governor_factory sorogov_liquidity sorogov_signal_anchor sorogov_voting_rewards; do
+for wasm in sorogov_token_votes sorogov_timelock sorogov_governor sorogov_treasury sorogov_governor_factory sorogov_liquidity sorogov_signal_anchor sorogov_guardian_council sorogov_treasury_streams sorogov_voting_rewards; do
   [[ -f "$WASM_DIR/${wasm}.wasm" ]] || fail "Expected WASM not found: $WASM_DIR/${wasm}.wasm"
 done
 
@@ -147,6 +147,34 @@ deploy_contract() {
 }
 
 # ---- invoke helper --------------------------------------------------
+invoke_checked() {
+  local contract_name="$1"
+  shift
+  local output
+  local stderr_file
+
+  stderr_file=$(mktemp)
+  trap "rm -f '$stderr_file'" RETURN
+
+  output=$(stellar contract invoke \
+    --id "$1" \
+    --source "$IDENTITY" \
+    --network "$NETWORK" \
+    -- "$@" 2>"$stderr_file") || {
+    local stderr
+    stderr=$(cat "$stderr_file")
+
+    if echo "$stderr" | grep -q "AlreadyInitialized"; then
+      warn "$contract_name already initialized"
+      return 0
+    fi
+
+    fail "$contract_name invoke failed: $stderr"
+  }
+
+  echo "$output"
+}
+
 invoke() {
   stellar contract invoke \
     --id "$1" \
@@ -180,7 +208,26 @@ deploy_contract "$WASM_DIR/sorogov_liquidity.wasm" "LIQUIDITY_ADDRESS"
 # 7. Signal-Anchor
 deploy_contract "$WASM_DIR/sorogov_signal_anchor.wasm" "SIGNAL_ANCHOR_CONTRACT_ID"
 
-# 8. Voting-Rewards (initialized below, after the governor, with the governor as admin)
+# 8. Guardian-Council (special: deploy with constructor arg)
+if [[ -z "${GUARDIAN_COUNCIL_ADDRESS:-}" ]]; then
+  info "Deploying guardian-council with deployer constructor ..."
+  local guardian_council_addr
+  guardian_council_addr="$(stellar contract deploy \
+    --wasm "$WASM_DIR/sorogov_guardian_council.wasm" \
+    --source "$IDENTITY" \
+    --network "$NETWORK" \
+    -- --deployer "$DEPLOYER_ADDR")"
+  [[ -n "$guardian_council_addr" ]] || fail "Deploy returned empty address for guardian-council"
+  persist "GUARDIAN_COUNCIL_ADDRESS" "$guardian_council_addr"
+  ok "GUARDIAN_COUNCIL_ADDRESS = $guardian_council_addr"
+else
+  warn "GUARDIAN_COUNCIL_ADDRESS already set ($GUARDIAN_COUNCIL_ADDRESS) — skipping deploy"
+fi
+
+# 9. Treasury-Streams
+deploy_contract "$WASM_DIR/sorogov_treasury_streams.wasm" "TREASURY_STREAMS_ADDRESS"
+
+# 10. Voting-Rewards (initialized below, after the governor, with the governor as admin)
 deploy_contract "$WASM_DIR/sorogov_voting_rewards.wasm" "VOTING_REWARDS_ADDRESS"
 
 # ====================================================================
@@ -230,6 +277,7 @@ DELAY="${VOTING_DELAY:-60}"
 PERIOD="${VOTING_PERIOD:-17280}"
 QUORUM="${QUORUM_NUMERATOR:-4}"
 THRESHOLD="${PROPOSAL_THRESHOLD:-100000000}"
+PROPOSAL_GRACE="${PROPOSAL_GRACE_PERIOD:-120960}"
 GUARDIAN="${GUARDIAN_ADDRESS:-$DEPLOYER_ADDR}"
 VOTE_TYPE="${VOTE_TYPE:-Extended}"
 
@@ -246,10 +294,14 @@ stellar contract invoke \
   --voting_period "$PERIOD" \
   --quorum_numerator "$QUORUM" \
   --proposal_threshold "$THRESHOLD" \
+  --proposal_grace_period "$PROPOSAL_GRACE" \
   --guardian "$GUARDIAN" \
   --vote_type "$VOTE_TYPE" \
   2>/dev/null && ok "governor initialized" \
   || warn "governor already initialized (or init failed — check manually)"
+
+# Persist proposal grace period
+persist "PROPOSAL_GRACE_PERIOD" "$PROPOSAL_GRACE"
 
 # -- Initialize treasury -----------------------------------------------
 TREASURY_THRESH="${TREASURY_THRESHOLD:-1}"
@@ -341,20 +393,43 @@ stellar contract invoke \
   2>/dev/null && ok "voting-rewards initialized" \
   || warn "voting-rewards already initialized (or init failed — check manually)"
 
-info "Setting voting-rewards admin to governor ..."
+info "Proposing voting-rewards admin transfer to governor ..."
 stellar contract invoke \
   --id "$VOTING_REWARDS_ADDRESS" \
   --source "$IDENTITY" \
   --network "$NETWORK" \
-  -- set_admin \
+  -- propose_admin \
   --admin "$DEPLOYER_ADDR" \
   --new_admin "$GOVERNOR_ADDRESS" \
-  2>/dev/null && ok "voting-rewards admin set to governor" \
-  || warn "voting-rewards admin already rotated (or set_admin failed — run verify-deployment.sh)"
+  2>/dev/null && ok "voting-rewards admin transfer proposed — requires governance proposal to call accept_admin" \
+  || warn "voting-rewards admin transfer already proposed or failed — run verify-deployment.sh"
 
 # Persist voting-rewards parameters
 persist "VOTING_REWARDS_EPOCH_DURATION" "$VOTING_REWARDS_EPOCH_DURATION"
 persist "VOTING_REWARDS_TOKEN" "$VOTING_REWARDS_TOKEN"
+
+# -- Initialize guardian-council ----------------------------------------
+info "Initializing guardian-council ..."
+stellar contract invoke \
+  --id "$GUARDIAN_COUNCIL_ADDRESS" \
+  --source "$IDENTITY" \
+  --network "$NETWORK" \
+  -- initialize \
+  --admin "$DEPLOYER_ADDR" \
+  2>/dev/null && ok "guardian-council initialized" \
+  || warn "guardian-council already initialized (or init failed — check manually)"
+
+# -- Initialize treasury-streams ----------------------------------------
+info "Initializing treasury-streams ..."
+stellar contract invoke \
+  --id "$TREASURY_STREAMS_ADDRESS" \
+  --source "$IDENTITY" \
+  --network "$NETWORK" \
+  -- initialize \
+  --admin "$TREASURY_ADDRESS" \
+  --governor "$GOVERNOR_ADDRESS" \
+  2>/dev/null && ok "treasury-streams initialized" \
+  || warn "treasury-streams already initialized (or init failed — check manually)"
 
 # ====================================================================
 # Summary
@@ -374,8 +449,11 @@ info "  Treasury ............. $TREASURY_ADDRESS"
 info "  Factory .............. $FACTORY_ADDRESS"
 info "  Liquidity ............ $LIQUIDITY_ADDRESS"
 info "  Signal-Anchor ........ $SIGNAL_ANCHOR_CONTRACT_ID"
+info "  Guardian-Council ..... $GUARDIAN_COUNCIL_ADDRESS"
+info "  Treasury-Streams ..... $TREASURY_STREAMS_ADDRESS"
 info "  Voting-Rewards ....... $VOTING_REWARDS_ADDRESS"
 info "  Voting-Rewards Epoch . $VOTING_REWARDS_EPOCH_DURATION ledgers"
+info "  Proposal Grace ....... $PROPOSAL_GRACE_PERIOD ledgers"
 info "  Env file ............. $ENV_FILE"
 info "============================================================"
 printf '\n'

@@ -23,6 +23,9 @@ path = "../contracts/treasury"
 [dependencies.sorogov-timelock]
 path = "../contracts/timelock"
 
+[dependencies.sorogov-optimistic-governor]
+path = "../contracts/optimistic-governor"
+
 [dependencies.sorogov-proposal-bonds]
 path = "../contracts/proposal-bonds"
 
@@ -31,6 +34,12 @@ path = "../contracts/vote-escrow"
 
 [dependencies.sorogov-voting-rewards]
 path = "../contracts/voting-rewards"
+
+[dependencies.sorogov-guardian-council]
+path = "../contracts/guardian-council"
+
+[dependencies.sorogov-treasury-strategies]
+path = "../contracts/treasury-strategies"
 
 [[bin]]
 name = "governor_state"
@@ -53,6 +62,11 @@ path = "fuzz_targets/timelock.rs"
 doc = false
 
 [[bin]]
+name = "optimistic_governor"
+path = "fuzz_targets/optimistic_governor.rs"
+doc = false
+
+[[bin]]
 name = "proposal_bonds"
 path = "fuzz_targets/proposal_bonds.rs"
 doc = false
@@ -65,4 +79,14 @@ doc = false
 [[bin]]
 name = "voting_rewards_merkle"
 path = "fuzz_targets/voting_rewards_merkle.rs"
+doc = false
+
+[[bin]]
+name = "guardian_council"
+path = "fuzz_targets/guardian_council.rs"
+doc = false
+
+[[bin]]
+name = "treasury_strategies"
+path = "fuzz_targets/treasury_strategies.rs"
 doc = false

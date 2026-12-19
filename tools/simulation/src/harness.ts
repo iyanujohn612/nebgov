@@ -129,6 +129,7 @@ export interface DeployedContracts {
   treasury: string;
   convictionVoting: string;
   proposalBonds: string;
+  votingRewards: string;
 }
 
 interface ClockSnapshot {
@@ -307,6 +308,12 @@ export class SimulationHarness {
           this.config.settings.proposalMaxLockLedgers ?? DEFAULT_PROPOSAL_MAX_LOCK_LEDGERS,
         bonds: new Map(),
       },
+      votingRewards: {
+        epochDurationLedgers: 86400,
+        availablePool: 0n,
+        epochs: new Map(),
+        claims: new Map(),
+      },
     };
 
     seedBalances(store.votes, this.config.tokenBalances);
@@ -330,6 +337,7 @@ export class SimulationHarness {
       treasury: contractAddress(6),
       convictionVoting: contractAddress(7),
       proposalBonds: contractAddress(8),
+      votingRewards: contractAddress(9),
     };
     this.store = this.buildStore();
     this.convictionSettings = {

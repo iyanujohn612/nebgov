@@ -765,4 +765,133 @@ describe("Rate limiting", () => {
 
     expect(ipBResponse.status).not.toBe(429);
   });
+
+  describe("GET /pauser-changes", () => {
+    it("should return paginated governor PauserChanged events", async () => {
+      const mockRows = [
+        {
+          id: 2,
+          old_pauser: "GPAUSER1",
+          new_pauser: "GPAUSER2",
+          ledger: 120,
+          created_at: "2026-06-01T12:00:00Z",
+        },
+        {
+          id: 1,
+          old_pauser: null,
+          new_pauser: "GPAUSER1",
+          ledger: 100,
+          created_at: "2026-05-30T09:00:00Z",
+        },
+      ];
+
+      (mockPool.query as jest.Mock).mockResolvedValueOnce({
+        rows: mockRows,
+        rowCount: mockRows.length,
+      });
+
+      const response = await request(app).get("/pauser-changes?limit=2&offset=0");
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual(mockRows);
+      expect(response.body.pagination).toEqual({ limit: 2, offset: 0, hasMore: true });
+    });
+
+    it("should return empty array when no pauser changes exist", async () => {
+      (mockPool.query as jest.Mock).mockResolvedValueOnce({
+        rows: [],
+        rowCount: 0,
+      });
+
+      const response = await request(app).get("/pauser-changes");
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual([]);
+      expect(response.body.pagination.hasMore).toBe(false);
+    });
+  });
+
+  describe("GET /conviction-config-history", () => {
+    it("should return paginated conviction voting config changes", async () => {
+      const mockRows = [
+        {
+          id: 2,
+          contract_address: "CCONVICTION123",
+          event_type: "AdminChanged",
+          old_admin: "GADMIN1",
+          new_admin: "GADMIN2",
+          config_data: null,
+          ledger: 150,
+          created_at: "2026-06-02T12:00:00Z",
+        },
+        {
+          id: 1,
+          contract_address: "CCONVICTION123",
+          event_type: "ConfigUpdated",
+          old_admin: null,
+          new_admin: null,
+          config_data: '{"param": "value"}',
+          ledger: 140,
+          created_at: "2026-06-01T09:00:00Z",
+        },
+      ];
+
+      (mockPool.query as jest.Mock).mockResolvedValueOnce({
+        rows: mockRows,
+        rowCount: mockRows.length,
+      });
+
+      const response = await request(app).get(
+        "/conviction-config-history?limit=2&offset=0"
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual(mockRows);
+      expect(response.body.pagination).toEqual({ limit: 2, offset: 0, hasMore: true });
+    });
+
+    it("should filter by contract address", async () => {
+      const mockRows = [
+        {
+          id: 2,
+          contract_address: "CCONVICTION123",
+          event_type: "AdminChanged",
+          old_admin: "GADMIN1",
+          new_admin: "GADMIN2",
+          config_data: null,
+          ledger: 150,
+          created_at: "2026-06-02T12:00:00Z",
+        },
+      ];
+
+      (mockPool.query as jest.Mock).mockResolvedValueOnce({
+        rows: mockRows,
+        rowCount: mockRows.length,
+      });
+
+      const response = await request(app).get(
+        "/conviction-config-history?contract=CCONVICTION123&limit=1"
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual(mockRows);
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining("contract_address = $1"),
+        ["CCONVICTION123", 1, 0]
+      );
+    });
+
+    it("should return empty array when no conviction config changes exist", async () => {
+      (mockPool.query as jest.Mock).mockResolvedValueOnce({
+        rows: [],
+        rowCount: 0,
+      });
+
+      const response = await request(app).get("/conviction-config-history");
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual([]);
+      expect(response.body.pagination.hasMore).toBe(false);
+    });
+  });
 });

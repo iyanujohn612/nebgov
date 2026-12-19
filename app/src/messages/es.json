@@ -136,7 +136,6 @@
     "failedToCopyAddress": "Failed to copy address.",
     "failedToSubmitVote": "Failed to submit vote:",
     "missingEnvVars": "Missing NEXT_PUBLIC_* contract addresses in .env.local",
-    "missingDelegateSecret": "Falta NEXT_PUBLIC_DELEGATE_SECRET_KEY en .env.local",
     "missingRequiredEnvVars": "Missing required environment variables. Please check .env.local configuration.",
     "errorLoadingProfile": "Error Loading Profile",
     "errorLoadingProposals": "Error loading proposals",

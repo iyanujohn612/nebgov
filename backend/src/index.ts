@@ -3,6 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import rateLimit from "express-rate-limit";
 import cookieParser from "cookie-parser";
+import helmet from "helmet";
 import competitionsRouter from "./routes/competitions";
 import leaderboardRouter from "./routes/leaderboard";
 import authRouter from "./routes/auth";
@@ -21,6 +22,7 @@ import { signalAnchorService } from "./jobs/signal-anchor";
 import { governanceTuningAnalyzer } from "./jobs/governance-tuning-analyzer";
 import { votingRewardsEpochService } from "./jobs/voting-rewards-epoch";
 import { treasuryStreamsExecutor } from "./jobs/treasury-streams-executor";
+import { authCleanup } from "./jobs/auth-cleanup";
 import { jobHealthTracker } from "./jobs/health-tracker";
 import { runBackendMigrations } from "./db/migrationRunner";
 import pino from "pino";
@@ -33,6 +35,9 @@ import { validateConfig } from "./config";
 dotenv.config();
 
 const app = express();
+app.disable("x-powered-by");
+// Swagger UI is served in development and needs its own inline resources.
+app.use(helmet({ contentSecurityPolicy: process.env.NODE_ENV === "production" ? undefined : false }));
 const PORT = process.env.PORT || 3001;
 
 // Rate limiters
@@ -70,6 +75,14 @@ const relayerLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many relayer requests" },
+});
+
+const authLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many authentication requests" },
 });
 
 // Middleware
@@ -118,7 +131,7 @@ app.get("/health", (_req, res) => {
 app.use(globalLimiter);
 
 // Routes
-app.use("/auth", authRouter);
+app.use("/auth", authLimiter, authRouter);
 app.post("/competitions/:id/join", joinLimiter);
 app.post("/competitions/:id/leave", joinLimiter);
 app.use("/competitions", competitionsRouter);
@@ -150,7 +163,7 @@ app.use(
 async function bootstrap(): Promise<void> {
   validateConfig();
   await runBackendMigrations();
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     logger.info({ port: PORT }, "Backend server running");
 
     // Start the security monitor
@@ -161,6 +174,9 @@ async function bootstrap(): Promise<void> {
     // Start the notification engine's background jobs
     notificationProcessor.start();
     deliveryRetry.start();
+
+    // Start the auth token cleanup job
+    authCleanup.start();
 
     // Start the signaling poll finalizer / on-chain anchor job
     signalAnchorService.start();
@@ -176,6 +192,24 @@ async function bootstrap(): Promise<void> {
       treasuryStreamsExecutor.start();
     }
   });
+
+  const shutdown = (signal: string) => {
+    logger.info({ signal }, "Shutdown requested");
+    securityMonitor.stop();
+    notificationProcessor.stop();
+    deliveryRetry.stop();
+    signalAnchorService.stop();
+    governanceTuningAnalyzer.stop();
+    votingRewardsEpochService.stop();
+    if (process.env.TREASURY_STREAMS_CONTRACT_ID) treasuryStreamsExecutor.stop();
+    server.close((error) => {
+      if (error) logger.error({ err: error }, "Graceful shutdown failed");
+      else logger.info("Backend server stopped");
+      process.exit(error ? 1 : 0);
+    });
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }
 
 if (process.env.NODE_ENV !== "test") {

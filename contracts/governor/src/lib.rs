@@ -2146,23 +2146,8 @@ impl GovernorContract {
 
 
     pub fn can_propose(env: Env, proposer: Address) -> CanProposeResult {
-        // Check if contract is paused
-        let is_paused: bool = env
-            .storage()
-            .instance()
-            .get(&DataKey::IsPaused)
-            .unwrap_or(false);
-        if is_paused {
-            return CanProposeResult {
-                allowed: false,
-                reason: symbol_short!("paused"),
-                cooldown_ends_at: None,
-                proposals_this_period: 0,
-                max_per_period: 0,
-                voting_power: 0,
-                threshold: 0,
-            };
-        }
+        // Note: Pause does not block propose() — governance remains operational while paused
+        // so the DAO can create emergency proposals (e.g., to unpause). See guardian-council.md.
 
         // Get voting power
         let votes_token: Address = env

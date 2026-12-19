@@ -14,6 +14,11 @@ use soroban_sdk::{
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TimelockError {
+    AlreadyInitialized = 4,
+    InvalidDelay = 5,
+    OperationAlreadyScheduled = 6,
+    EmptyBatch = 7,
+    BatchLengthMismatch = 8,
     /// Operation has not yet been executed but is required as a predecessor.
     PredecessorNotDone = 1,
     /// Operation references a predecessor operation that does not exist.
@@ -161,7 +166,7 @@ impl TimelockContract {
     ) {
         extend_instance_ttl(&env);
         if env.storage().instance().has(&DataKey::Admin) {
-            panic!("already initialized");
+            env.panic_with_error(TimelockError::AlreadyInitialized);
         }
         admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
@@ -274,7 +279,7 @@ impl TimelockContract {
         }
 
         let min_delay = Self::min_delay(env.clone());
-        assert!(delay >= min_delay, "delay too short");
+        if delay < min_delay { env.panic_with_error(TimelockError::InvalidDelay); }
 
         // Compute op_id that includes the predecessors list so that it is
         // always distinct from a plain `schedule` call with the same
@@ -289,10 +294,9 @@ impl TimelockContract {
         );
 
         // Guard against a second call silently overwriting an existing operation.
-        assert!(
-            !env.storage().persistent().has(&DataKey::Operation(op_id.clone())),
-            "operation already scheduled"
-        );
+        if env.storage().persistent().has(&DataKey::Operation(op_id.clone())) {
+            env.panic_with_error(TimelockError::OperationAlreadyScheduled);
+        }
 
         let execution_window = Self::execution_window(env.clone());
         let ready_at = env.ledger().timestamp() + delay;
@@ -649,14 +653,15 @@ impl TimelockContract {
         Self::require_governor(&env, &caller);
 
         let len = targets.len();
-        assert!(len > 0, "empty batch");
-        assert!(len == datas.len(), "length mismatch");
-        assert!(len == fn_names.len(), "length mismatch");
+        if len == 0 { env.panic_with_error(TimelockError::EmptyBatch); }
+        if len != datas.len() || len != fn_names.len() {
+            env.panic_with_error(TimelockError::BatchLengthMismatch);
+        }
 
         Self::validate_predecessor(&env, &predecessor);
 
         let min_delay = Self::min_delay(env.clone());
-        assert!(delay >= min_delay, "delay too short");
+        if delay < min_delay { env.panic_with_error(TimelockError::InvalidDelay); }
 
         let execution_window = Self::execution_window(env.clone());
         let ready_at = env.ledger().timestamp() + delay;
@@ -1063,7 +1068,7 @@ impl TimelockContract {
         Self::validate_predecessor(&env, &predecessor);
 
         let min_delay = Self::min_delay(env.clone());
-        assert!(delay >= min_delay, "delay too short");
+        if delay < min_delay { env.panic_with_error(TimelockError::InvalidDelay); }
 
         let execution_window = Self::execution_window(env.clone());
         let ready_at = env.ledger().timestamp() + delay;
@@ -1079,10 +1084,9 @@ impl TimelockContract {
         // Guard: reject scheduling when the op_id already exists to prevent
         // silent overwrites of an existing operation's ready_at/expires_at/
         // executed state.
-        assert!(
-            !env.storage().persistent().has(&DataKey::Operation(op_id.clone())),
-            "operation already scheduled"
-        );
+        if env.storage().persistent().has(&DataKey::Operation(op_id.clone())) {
+            env.panic_with_error(TimelockError::OperationAlreadyScheduled);
+        }
 
         let op = Operation {
             target: target.clone(),

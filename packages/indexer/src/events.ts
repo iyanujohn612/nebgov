@@ -30,6 +30,8 @@ const TOPIC_MAP: Record<string, string> = {
   del_chsh: "DelegateChanged",
   config_updated: "ConfigUpdated",
   upgraded: "GovernorUpgraded",
+  pauser_changed: "PauserChanged",
+  admin_changed: "AdminChanged",
   // New-form (already canonical — identity mappings keep the map exhaustive)
   ProposalCreated: "ProposalCreated",
   VoteCast: "VoteCast",
@@ -45,6 +47,8 @@ const TOPIC_MAP: Record<string, string> = {
   DelegatedBySig: "DelegatedBySig",
   PermitsInvalidated: "PermitsInvalidated",
   RelayerWhitelistUpdated: "RelayerWhitelistUpdated",
+  PauserChanged: "PauserChanged",
+  AdminChanged: "AdminChanged",
   stream_created: "stream_created",
   stream_spend: "stream_spend",
   stream_batch: "stream_batch",
@@ -60,6 +64,25 @@ const TOPIC_MAP: Record<string, string> = {
   MembershipRotated: "MembershipRotated",
   ThresholdUpdated: "ThresholdUpdated",
   ActionTtlUpdated: "ActionTtlUpdated",
+  // Token votes admin events
+  pruned: "pruned",
+  ret_set: "ret_set",
+  v_active: "v_active",
+  del_revk: "del_revk",
+  // Wrapper withdrawal locks
+  lock_wd: "lock_wd",
+  // Proposal bonds config updates
+  BondAmountUpdated: "BondAmountUpdated",
+  // Treasury multisig events
+  ActionProposed_Treasury: "ActionProposed_Treasury",
+  ActionApproved_Treasury: "ActionApproved_Treasury",
+  ApprovalRevoked_Treasury: "ApprovalRevoked_Treasury",
+  ActionExecuted_Treasury: "ActionExecuted_Treasury",
+  ActionCancelled_Treasury: "ActionCancelled_Treasury",
+  SignerSlashed: "SignerSlashed",
+  SignerUnslashed: "SignerUnslashed",
+  OwnershipProposed: "OwnershipProposed",
+  OwnershipTransferred: "OwnershipTransferred",
 };
 
 export interface IndexerConfig {
@@ -249,6 +272,33 @@ export async function processEvents(
                 config.treasuryStateReader,
               );
               break;
+            case "ActionProposed_Treasury":
+              await handleTreasuryActionProposed(event, topics);
+              break;
+            case "ActionApproved_Treasury":
+              await handleTreasuryActionApproved(event, topics);
+              break;
+            case "ApprovalRevoked_Treasury":
+              await handleTreasuryApprovalRevoked(event, topics);
+              break;
+            case "ActionExecuted_Treasury":
+              await handleTreasuryActionExecuted(event, topics);
+              break;
+            case "ActionCancelled_Treasury":
+              await handleTreasuryActionCancelled(event, topics);
+              break;
+            case "SignerSlashed":
+              await handleTreasurySignerSlashed(event, topics);
+              break;
+            case "SignerUnslashed":
+              await handleTreasurySignerUnslashed(event, topics);
+              break;
+            case "OwnershipProposed":
+              await handleTreasuryOwnershipProposed(event, topics);
+              break;
+            case "OwnershipTransferred":
+              await handleTreasuryOwnershipTransferred(event, topics);
+              break;
             default:
               break;
           }
@@ -261,6 +311,9 @@ export async function processEvents(
             case "withdraw":
             case "Withdraw":
               await handleWrapperWithdraw(event, topics);
+              break;
+            case "lock_wd":
+              await handleWrapperWithdrawalLock(event, topics);
               break;
             case "DelegateChanged":
               await handleDelegateChanged(event, topics);
@@ -319,6 +372,9 @@ export async function processEvents(
             case "BondSlashed":
               await handleBondSlashed(event, topics);
               break;
+            case "BondAmountUpdated":
+              await handleBondAmountUpdated(event, topics);
+              break;
             default:
               break;
           }
@@ -350,6 +406,18 @@ export async function processEvents(
               break;
             case "SplitUndelegated":
               await handleSplitUndelegated(event, topics);
+              break;
+            case "pruned":
+              await handleTokenVotesPruned(event, topics);
+              break;
+            case "ret_set":
+              await handleTokenVotesRetentionSet(event, topics);
+              break;
+            case "v_active":
+              await handleTokenVotesActiveVotes(event, topics);
+              break;
+            case "del_revk":
+              await handleTokenVotesDelegationRevoked(event, topics);
               break;
             default:
               break;
@@ -476,6 +544,9 @@ export async function processEvents(
             case "EffectiveThresholdChanged":
               await handleEffectiveThresholdChanged(event, topics);
               break;
+            case "PauserChanged":
+              await handlePauserChanged(event, topics);
+              break;
             default:
               break;
           }
@@ -558,6 +629,17 @@ async function handleConvictionEvent(
         [proposalId],
       );
       break;
+    case "AdminChanged": {
+      const oldAdmin = values[0] ? String(values[0]) : null;
+      const newAdmin = values[1] ? String(values[1]) : null;
+      await handleConvictionAdminChanged(event, oldAdmin, newAdmin);
+      break;
+    }
+    case "ConfigUpdated": {
+      const configData = values[0] ? (typeof values[0] === "object" ? stringifyJson(values[0]) : String(values[0])) : null;
+      await handleConvictionConfigUpdated(event, configData);
+      break;
+    }
     default:
       return;
   }
@@ -568,6 +650,8 @@ async function handleConvictionEvent(
     ConvictionUpdated: "conviction_conviction_updated",
     ProposalExecuted: "conviction_proposal_executed",
     ProposalCancelled: "conviction_proposal_cancelled",
+    AdminChanged: "conviction_admin_changed",
+    ConfigUpdated: "conviction_config_updated",
   };
   broadcast({
     type: wsTypes[eventType],
@@ -2644,6 +2728,48 @@ async function handleGovernorUpgraded(
   );
 }
 
+async function handlePauserChanged(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as Record<string, unknown>;
+  const oldPauser = data.old_pauser ? String(data.old_pauser) : null;
+  const newPauser = data.new_pauser ? String(data.new_pauser) : null;
+
+  await pool.query(
+    `INSERT INTO pauser_changes (old_pauser, new_pauser, ledger)
+     VALUES ($1, $2, $3)`,
+    [oldPauser, newPauser, event.ledger],
+  );
+}
+
+async function handleConvictionAdminChanged(
+  event: SorobanRpc.Api.EventResponse,
+  oldAdmin: string | null,
+  newAdmin: string | null,
+): Promise<void> {
+  const contractId = (event as any).contractId as string;
+
+  await pool.query(
+    `INSERT INTO conviction_config_history (contract_address, event_type, old_admin, new_admin, ledger)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [contractId, "AdminChanged", oldAdmin, newAdmin, event.ledger],
+  );
+}
+
+async function handleConvictionConfigUpdated(
+  event: SorobanRpc.Api.EventResponse,
+  configData: string | null,
+): Promise<void> {
+  const contractId = (event as any).contractId as string;
+
+  await pool.query(
+    `INSERT INTO conviction_config_history (contract_address, event_type, config_data, ledger)
+     VALUES ($1, $2, $3, $4)`,
+    [contractId, "ConfigUpdated", configData, event.ledger],
+  );
+}
+
 const SNAPSHOT_INTERVAL_LEDGERS = 100;
 
 export async function maybeTakeGovernanceSnapshot(
@@ -3387,5 +3513,350 @@ async function handleTimelockBatchFullyComplete(
   broadcast({
     type: "timelock_batch_fully_complete",
     data: { batch_op_id: batchOpId, ledger: event.ledger },
+  });
+}
+
+// Wrapper withdrawal locks
+async function handleWrapperWithdrawalLock(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const account = topics[1] as string;
+  const data = scValToNative(event.value) as unknown[];
+  const endLedger = Number(data[0] as bigint);
+
+  await pool.query(
+    `INSERT INTO wrapper_withdrawal_locks (account, end_ledger, created_at)
+     VALUES ($1, $2, NOW())`,
+    [account, endLedger],
+  );
+  invalidate(`profile:${account}`);
+  broadcast({
+    type: "wrapper_withdrawal_lock",
+    data: { account, end_ledger: endLedger, ledger: event.ledger },
+  });
+}
+
+// Proposal bonds config updates
+async function handleBondAmountUpdated(
+  event: SorobanRpc.Api.EventResponse,
+  _topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const bondAmount = String(data[0] as bigint);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  await pool.query(
+    `INSERT INTO proposal_bond_config_history (contract_address, bond_amount, updated_ledger, transaction_hash, created_at)
+     VALUES ($1, $2, $3, $4, NOW())`,
+    [contractId, bondAmount, event.ledger, event.txHash],
+  );
+  invalidatePattern("proposal-bonds:");
+  broadcast({
+    type: "bond_amount_updated",
+    data: { bond_amount: bondAmount, ledger: event.ledger },
+  });
+}
+
+// Treasury multisig events
+async function handleTreasuryActionProposed(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const actionId = String(data[0] as bigint);
+  const proposer = String(data[1] as string);
+  const targetAddress = String(data[2] as string);
+  const functionName = String(data[3] as string);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  await pool.query(
+    `INSERT INTO treasury_transactions (contract_address, action_id, proposer, target_address, function_name, status, created_ledger)
+     VALUES ($1, $2, $3, $4, $5, 'pending', $6)
+     ON CONFLICT (contract_address, action_id) DO NOTHING`,
+    [contractId, actionId, proposer, targetAddress, functionName, event.ledger],
+  );
+  invalidatePattern("treasury:");
+  broadcast({
+    type: "treasury_action_proposed",
+    data: { action_id: actionId, proposer, target_address: targetAddress, ledger: event.ledger },
+  });
+}
+
+async function handleTreasuryActionApproved(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const actionId = String(data[0] as bigint);
+  const approver = String(data[1] as string);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  const result = await pool.query(
+    `SELECT id FROM treasury_transactions WHERE contract_address = $1 AND action_id = $2`,
+    [contractId, actionId],
+  );
+  const transactionId = result.rows[0]?.id;
+
+  if (transactionId) {
+    await pool.query(
+      `INSERT INTO treasury_transaction_approvals (transaction_id, approver, approved, approved_ledger)
+       VALUES ($1, $2, TRUE, $3)
+       ON CONFLICT DO NOTHING`,
+      [transactionId, approver, event.ledger],
+    );
+    await pool.query(
+      `UPDATE treasury_transactions SET approval_count = approval_count + 1 WHERE id = $1`,
+      [transactionId],
+    );
+  }
+  invalidatePattern("treasury:");
+  broadcast({
+    type: "treasury_action_approved",
+    data: { action_id: actionId, approver, ledger: event.ledger },
+  });
+}
+
+async function handleTreasuryApprovalRevoked(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const actionId = String(data[0] as bigint);
+  const approver = String(data[1] as string);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  const result = await pool.query(
+    `SELECT id FROM treasury_transactions WHERE contract_address = $1 AND action_id = $2`,
+    [contractId, actionId],
+  );
+  const transactionId = result.rows[0]?.id;
+
+  if (transactionId) {
+    await pool.query(
+      `UPDATE treasury_transaction_approvals SET approved = FALSE, revoked_ledger = $3
+       WHERE transaction_id = $1 AND approver = $2`,
+      [transactionId, approver, event.ledger],
+    );
+    await pool.query(
+      `UPDATE treasury_transactions SET approval_count = approval_count - 1 WHERE id = $1`,
+      [transactionId],
+    );
+  }
+  invalidatePattern("treasury:");
+  broadcast({
+    type: "treasury_approval_revoked",
+    data: { action_id: actionId, approver, ledger: event.ledger },
+  });
+}
+
+async function handleTreasuryActionExecuted(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const actionId = String(data[0] as bigint);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  await pool.query(
+    `UPDATE treasury_transactions SET status = 'executed', executed_ledger = $2
+     WHERE contract_address = $1 AND action_id = $3`,
+    [contractId, event.ledger, actionId],
+  );
+  invalidatePattern("treasury:");
+  broadcast({
+    type: "treasury_action_executed",
+    data: { action_id: actionId, ledger: event.ledger },
+  });
+}
+
+async function handleTreasuryActionCancelled(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const actionId = String(data[0] as bigint);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  await pool.query(
+    `UPDATE treasury_transactions SET status = 'cancelled', cancelled_ledger = $2
+     WHERE contract_address = $1 AND action_id = $3`,
+    [contractId, event.ledger, actionId],
+  );
+  invalidatePattern("treasury:");
+  broadcast({
+    type: "treasury_action_cancelled",
+    data: { action_id: actionId, ledger: event.ledger },
+  });
+}
+
+async function handleTreasurySignerSlashed(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const signerAddress = topics[1] as string;
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  await pool.query(
+    `INSERT INTO treasury_signer_slashes (contract_address, signer_address, slashed_ledger, transaction_hash)
+     VALUES ($1, $2, $3, $4)`,
+    [contractId, signerAddress, event.ledger, event.txHash],
+  );
+  invalidatePattern("treasury:");
+  broadcast({
+    type: "treasury_signer_slashed",
+    data: { signer_address: signerAddress, ledger: event.ledger },
+  });
+}
+
+async function handleTreasurySignerUnslashed(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const signerAddress = topics[1] as string;
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  invalidatePattern("treasury:");
+  broadcast({
+    type: "treasury_signer_unslashed",
+    data: { signer_address: signerAddress, ledger: event.ledger },
+  });
+}
+
+async function handleTreasuryOwnershipProposed(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const newOwner = topics[1] as string;
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  invalidatePattern("treasury:");
+  broadcast({
+    type: "treasury_ownership_proposed",
+    data: { new_owner: newOwner, ledger: event.ledger },
+  });
+}
+
+async function handleTreasuryOwnershipTransferred(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const newOwner = topics[1] as string;
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  invalidatePattern("treasury:");
+  broadcast({
+    type: "treasury_ownership_transferred",
+    data: { new_owner: newOwner, ledger: event.ledger },
+  });
+}
+
+// Token votes admin events
+async function handleTokenVotesPruned(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const address = String(data[0] as string);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  await pool.query(
+    `INSERT INTO token_votes_admin_events (contract_address, event_type, description, affected_address, event_ledger, transaction_hash)
+     VALUES ($1, 'pruned', 'Checkpoint pruned for address', $2, $3, $4)`,
+    [contractId, address, event.ledger, event.txHash],
+  );
+  invalidatePattern("token-votes:");
+  broadcast({
+    type: "token_votes_pruned",
+    data: { affected_address: address, ledger: event.ledger },
+  });
+}
+
+async function handleTokenVotesRetentionSet(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const retentionLedgers = String(data[0] as bigint);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  await pool.query(
+    `INSERT INTO token_votes_admin_events (contract_address, event_type, description, new_value, event_ledger, transaction_hash)
+     VALUES ($1, 'ret_set', 'Retention period updated', $2, $3, $4)`,
+    [contractId, retentionLedgers, event.ledger, event.txHash],
+  );
+  invalidatePattern("token-votes:");
+  broadcast({
+    type: "token_votes_retention_set",
+    data: { retention_ledgers: retentionLedgers, ledger: event.ledger },
+  });
+}
+
+async function handleTokenVotesActiveVotes(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const activeCount = String(data[0] as bigint);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  await pool.query(
+    `INSERT INTO token_votes_admin_events (contract_address, event_type, description, new_value, event_ledger, transaction_hash)
+     VALUES ($1, 'v_active', 'Active votes snapshot recorded', $2, $3, $4)`,
+    [contractId, activeCount, event.ledger, event.txHash],
+  );
+  invalidatePattern("token-votes:");
+  broadcast({
+    type: "token_votes_active",
+    data: { active_count: activeCount, ledger: event.ledger },
+  });
+}
+
+async function handleTokenVotesDelegationRevoked(
+  event: SorobanRpc.Api.EventResponse,
+  topics: unknown[],
+): Promise<void> {
+  const data = scValToNative(event.value) as unknown[];
+  const delegator = String(data[0] as string);
+  const delegatee = String(data[1] as string);
+  const contractId = (event as any).contractId as string | undefined;
+
+  if (!contractId) return;
+
+  await pool.query(
+    `INSERT INTO token_votes_admin_events (contract_address, event_type, description, affected_address, old_value, event_ledger, transaction_hash)
+     VALUES ($1, 'del_revk', 'Delegation revoked', $2, $3, $4, $5)`,
+    [contractId, delegator, delegatee, event.ledger, event.txHash],
+  );
+  invalidatePattern("token-votes:");
+  broadcast({
+    type: "token_votes_delegation_revoked",
+    data: { delegator, delegatee, ledger: event.ledger },
   });
 }

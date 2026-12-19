@@ -44,8 +44,18 @@ export default function ConvictionProposalsPage() {
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-10">
-      <h1 className="text-3xl font-bold">{t("title")}</h1>
-      <p className="mt-2 text-slate-600 dark:text-slate-300">{t("subtitle")}</p>
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-3xl font-bold">{t("title")}</h1>
+          <p className="mt-2 text-slate-600 dark:text-slate-300">{t("subtitle")}</p>
+        </div>
+        <Link
+          href="/conviction/new"
+          className="px-4 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 text-sm font-medium"
+        >
+          {t("newProposal")}
+        </Link>
+      </div>
       {loading && <p className="mt-8">{t("noProposals")}</p>}
       {error && <p className="mt-8 text-red-600">{error}</p>}
       <div className="mt-8 grid gap-4">

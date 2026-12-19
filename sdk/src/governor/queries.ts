@@ -15,6 +15,24 @@ import {
 import { GovernorClient, toBigInt } from "./governor-client";
 import type { ProposalVotes } from "../types";
 
+/** Read the governor pause flag; simulation failures are not treated as unpaused. */
+export async function isPaused(client: GovernorClient): Promise<boolean> {
+  return client.retry(async () => {
+    const result = await client.server.simulateTransaction(
+      new TransactionBuilder(await client.server.getAccount(client.readAccount()), {
+        fee: BASE_FEE,
+        networkPassphrase: client.networkPassphrase,
+      }).addOperation(client.contract.call("is_paused")).setTimeout(30).build(),
+    );
+    if (SorobanRpc.Api.isSimulationError(result)) throw new Error(`Simulation error: ${result.error}`);
+    const raw = (result as SorobanRpc.Api.SimulateTransactionSuccessResponse).result?.retval;
+    if (!raw) throw new Error("No pause status returned");
+    const value = scValToNative(raw);
+    if (typeof value !== "boolean") throw new Error("Invalid pause status returned");
+    return value;
+  });
+}
+
 /** Minimum voting power required to create a proposal (`proposal_threshold`). */
 export async function proposalThreshold(
   client: GovernorClient,

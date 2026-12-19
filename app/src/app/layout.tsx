@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { getMessages } from "next-intl/server";
 import "./globals.css";
 import { NavBar } from "../components/NavBar";
+import { PausedBanner } from "../components/PausedBanner";
 import { GovernorNotificationsProvider } from "../components/GovernorNotificationsProvider";
 import { WalletProvider } from "../lib/wallet-context";
 import { Toaster } from "react-hot-toast";
@@ -40,7 +41,7 @@ export default async function RootLayout({
             <GovernorNotificationsProvider>
               <Toaster position="bottom-right" />
               <NavBar />
-              <main className="pt-16">{children}</main>
+              <main className="pt-16"><PausedBanner />{children}</main>
             </GovernorNotificationsProvider>
           </WalletProvider>
         </NextIntlClientProvider>

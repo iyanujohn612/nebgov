@@ -19,3 +19,8 @@ jobs:
       - name: Build all fuzz targets
         working-directory: fuzz
         run: cargo +nightly fuzz build
+      - name: Smoke new council and strategy targets
+        working-directory: fuzz
+        run: |
+          cargo +nightly fuzz run guardian_council -- -runs=1
+          cargo +nightly fuzz run treasury_strategies -- -runs=1

@@ -65,6 +65,19 @@ pub enum TreasuryError {
     StreamEndBeforeStart = 20,
     /// Stream spend record not found.
     StreamSpendNotFound = 21,
+    InvalidOwners = 22,
+    Unauthorized = 23,
+    InvalidPeriod = 24,
+    InvalidAmount = 25,
+    AlreadyApproved = 26,
+    InvalidTxState = 27,
+    EmptyRecipients = 28,
+    SpendingCapExceeded = 29,
+    CannotSlashLastOwner = 30,
+    NotSlashed = 31,
+    AlreadyOwner = 32,
+    ReentrantExecution = 33,
+    TxExpired = 34,
 }
 
 /// A treasury transaction proposal.
@@ -172,8 +185,10 @@ pub struct TreasuryContract;
 
 #[contractimpl]
 impl TreasuryContract {
-    fn period_start_for(ledger: u32, period_ledgers: u32) -> u32 {
-        assert!(period_ledgers > 0, "period must be positive");
+    fn period_start_for(env: &Env, ledger: u32, period_ledgers: u32) -> u32 {
+        if period_ledgers == 0 {
+            env.panic_with_error(TreasuryError::InvalidPeriod);
+        }
         (ledger / period_ledgers) * period_ledgers
     }
 
@@ -192,8 +207,12 @@ impl TreasuryContract {
         {
             env.panic_with_error(TreasuryError::AlreadyInitialized);
         }
-        assert!(!owners.is_empty(), "no owners");
-        assert!(threshold > 0 && threshold <= owners.len(), "bad threshold");
+        if owners.is_empty() {
+            env.panic_with_error(TreasuryError::InvalidOwners);
+        }
+        if threshold == 0 || threshold > owners.len() {
+            env.panic_with_error(TreasuryError::InvalidThreshold);
+        }
         env.storage().instance().set(&DataKey::Owners, &owners);
         env.storage()
             .instance()
@@ -308,9 +327,15 @@ impl TreasuryContract {
             .instance()
             .get(&DataKey::Governor)
             .unwrap_or_else(|| env.panic_with_error(TreasuryError::NotInitialized));
-        assert!(caller == governor, "not authorized");
-        assert!(period_ledgers > 0, "period must be positive");
-        assert!(max_amount >= 0, "max amount must be non-negative");
+        if caller != governor {
+            env.panic_with_error(TreasuryError::Unauthorized);
+        }
+        if period_ledgers == 0 {
+            env.panic_with_error(TreasuryError::InvalidPeriod);
+        }
+        if max_amount < 0 {
+            env.panic_with_error(TreasuryError::InvalidAmount);
+        }
 
         let cap = SpendingCap {
             token: token.clone(),
@@ -341,7 +366,7 @@ impl TreasuryContract {
         };
 
         let current_ledger = env.ledger().sequence();
-        let period_start = Self::period_start_for(current_ledger, cap.period_ledgers);
+        let period_start = Self::period_start_for(&env, current_ledger, cap.period_ledgers);
         env.storage()
             .persistent()
             .get(&DataKey::SpentThisPeriod(token, period_start))
@@ -515,14 +540,18 @@ impl TreasuryContract {
             .persistent()
             .get(&DataKey::HasApproved(tx_id, approver.clone()))
             .unwrap_or(false);
-        assert!(!already, "already approved");
+        if already {
+            env.panic_with_error(TreasuryError::AlreadyApproved);
+        }
 
         let mut tx: TxProposal = env
             .storage()
             .persistent()
             .get(&DataKey::Tx(tx_id))
             .unwrap_or_else(|| env.panic_with_error(TreasuryError::TxNotFound));
-        assert!(!tx.executed && !tx.cancelled, "invalid state");
+        if tx.executed || tx.cancelled {
+            env.panic_with_error(TreasuryError::InvalidTxState);
+        }
         Self::require_not_expired(&env, &tx);
 
         tx.approvals += 1;
@@ -578,14 +607,18 @@ impl TreasuryContract {
             .get(&DataKey::Governor)
             .unwrap_or_else(|| env.panic_with_error(TreasuryError::NotInitialized));
         let is_owner = Self::is_owner(&env, &caller);
-        assert!(is_owner || caller == governor, "not authorized");
+        if !is_owner && caller != governor {
+            env.panic_with_error(TreasuryError::Unauthorized);
+        }
 
         let mut tx: TxProposal = env
             .storage()
             .persistent()
             .get(&DataKey::Tx(tx_id))
             .unwrap_or_else(|| env.panic_with_error(TreasuryError::TxNotFound));
-        assert!(!tx.executed && !tx.cancelled, "invalid state");
+        if tx.executed || tx.cancelled {
+            env.panic_with_error(TreasuryError::InvalidTxState);
+        }
 
         // If this proposal reserved budget, credit it back to the accumulator.
         if tx.reserved_amount > 0 {
@@ -653,9 +686,12 @@ impl TreasuryContract {
             .instance()
             .get(&DataKey::Governor)
             .unwrap_or_else(|| env.panic_with_error(TreasuryError::NotInitialized));
-        assert!(caller == governor, "not authorized");
-
-        assert!(!recipients.is_empty(), "empty recipients");
+        if caller != governor {
+            env.panic_with_error(TreasuryError::Unauthorized);
+        }
+        if recipients.is_empty() {
+            env.panic_with_error(TreasuryError::EmptyRecipients);
+        }
 
         let mut total_amount: i128 = 0;
 
@@ -663,7 +699,9 @@ impl TreasuryContract {
         // This guarantees all-or-nothing semantics: no tokens move unless the
         // entire batch is valid.
         for r in recipients.iter() {
-            assert!(r.amount > 0, "amount must be positive");
+            if r.amount <= 0 {
+                env.panic_with_error(TreasuryError::InvalidAmount);
+            }
             total_amount = total_amount
                 .checked_add(r.amount)
                 .unwrap_or_else(|| env.panic_with_error(TreasuryError::ArithmeticOverflow));
@@ -676,7 +714,7 @@ impl TreasuryContract {
         let mut period_start = 0u32;
         let mut new_spent = 0i128;
         if let Some(cap) = cap.clone() {
-            period_start = Self::period_start_for(env.ledger().sequence(), cap.period_ledgers);
+            period_start = Self::period_start_for(&env, env.ledger().sequence(), cap.period_ledgers);
             let spent: i128 = env
                 .storage()
                 .persistent()
@@ -685,7 +723,9 @@ impl TreasuryContract {
             new_spent = spent
                 .checked_add(total_amount)
                 .unwrap_or_else(|| env.panic_with_error(TreasuryError::ArithmeticOverflow));
-            assert!(new_spent <= cap.max_amount, "spending cap exceeded");
+            if new_spent > cap.max_amount {
+                env.panic_with_error(TreasuryError::SpendingCapExceeded);
+            }
         }
 
         // ── Phase 2: execute all transfers ───────────────────────────────────
@@ -754,7 +794,9 @@ impl TreasuryContract {
             .instance()
             .get(&DataKey::Governor)
             .unwrap_or_else(|| env.panic_with_error(TreasuryError::NotInitialized));
-        assert!(caller == governor, "not authorized");
+        if caller != governor {
+            env.panic_with_error(TreasuryError::Unauthorized);
+        }
 
         let mut owners: Vec<Address> = env
             .storage()
@@ -768,7 +810,9 @@ impl TreasuryContract {
         owners.remove(i);
 
         // Prevent slashing the last owner to avoid invalid state (0 owners, threshold 0)
-        assert!(!owners.is_empty(), "cannot slash the last owner");
+        if owners.is_empty() {
+            env.panic_with_error(TreasuryError::CannotSlashLastOwner);
+        }
 
         env.storage().instance().set(&DataKey::Owners, &owners);
         env.storage()
@@ -833,9 +877,12 @@ impl TreasuryContract {
             .instance()
             .get(&DataKey::Governor)
             .unwrap_or_else(|| env.panic_with_error(TreasuryError::NotInitialized));
-        assert!(caller == governor, "not authorized");
-
-        assert!(Self::is_slashed(env.clone(), signer.clone()), "not slashed");
+        if caller != governor {
+            env.panic_with_error(TreasuryError::Unauthorized);
+        }
+        if !Self::is_slashed(env.clone(), signer.clone()) {
+            env.panic_with_error(TreasuryError::NotSlashed);
+        }
 
         let mut owners: Vec<Address> = env
             .storage()
@@ -844,7 +891,9 @@ impl TreasuryContract {
             .unwrap_or_else(|| env.panic_with_error(TreasuryError::NotInitialized));
 
         // Ensure not already an owner (shouldn't be if slashed, but safety first).
-        assert!(!owners.contains(&signer), "already an owner");
+        if owners.contains(&signer) {
+            env.panic_with_error(TreasuryError::AlreadyOwner);
+        }
 
         owners.push_back(signer.clone());
         env.storage().instance().set(&DataKey::Owners, &owners);
@@ -906,7 +955,9 @@ impl TreasuryContract {
     // --- Internal helpers ---
 
     fn require_owner(env: &Env, addr: &Address) {
-        assert!(Self::is_owner(env, addr), "not an owner");
+        if !Self::is_owner(env, addr) {
+            env.panic_with_error(TreasuryError::NotAnOwner);
+        }
     }
 
     fn require_not_executing(env: &Env) {
@@ -915,11 +966,15 @@ impl TreasuryContract {
             .instance()
             .get(&DataKey::IsExecuting)
             .unwrap_or(false);
-        assert!(!is_executing, "reentrant execution blocked");
+        if is_executing {
+            env.panic_with_error(TreasuryError::ReentrantExecution);
+        }
     }
 
     fn require_not_expired(env: &Env, tx: &TxProposal) {
-        assert!(!Self::is_tx_expired(env, tx), "tx expired");
+        if Self::is_tx_expired(env, tx) {
+            env.panic_with_error(TreasuryError::TxExpired);
+        }
     }
 
     fn is_tx_expired(env: &Env, tx: &TxProposal) -> bool {

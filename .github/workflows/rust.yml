@@ -82,7 +82,9 @@ jobs:
             -p sorogov-proposal-bonds \
             -p sorogov-treasury-strategies \
             -p sorogov-optimistic-governor \
-            -p sorogov-voting-rewards
+            -p sorogov-voting-rewards \
+            -p sorogov-guardian-council \
+            -p sorogov-treasury-streams
 
       - name: Run tests
         run: |
@@ -91,6 +93,7 @@ jobs:
             -p sorogov-timelock \
             -p sorogov-token-votes \
             -p sorogov-governor-factory \
+            -p sorogov-treasury \
             -p sorogov-liquidity \
             -p sorogov-co-sponsorship \
             -p sorogov-token-votes-wrapper \
@@ -100,7 +103,9 @@ jobs:
             -p sorogov-proposal-bonds \
             -p sorogov-treasury-strategies \
             -p sorogov-optimistic-governor \
-            -p sorogov-voting-rewards
+            -p sorogov-voting-rewards \
+            -p sorogov-guardian-council \
+            -p sorogov-treasury-streams
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -160,7 +165,9 @@ jobs:
             -p sorogov-proposal-bonds \
             -p sorogov-treasury-strategies \
             -p sorogov-optimistic-governor \
-            -p sorogov-voting-rewards
+            -p sorogov-voting-rewards \
+            -p sorogov-guardian-council \
+            -p sorogov-treasury-streams
 
       - name: Run clippy
         run: |
@@ -169,6 +176,7 @@ jobs:
             -p sorogov-timelock \
             -p sorogov-token-votes \
             -p sorogov-governor-factory \
+            -p sorogov-treasury \
             -p sorogov-liquidity \
             -p sorogov-co-sponsorship \
             -p sorogov-conviction-voting \
@@ -179,6 +187,8 @@ jobs:
             -p sorogov-treasury-strategies \
             -p sorogov-optimistic-governor \
             -p sorogov-voting-rewards \
+            -p sorogov-guardian-council \
+            -p sorogov-treasury-streams \
             --all-targets \
             -- -D warnings
 
@@ -225,7 +235,9 @@ jobs:
             -p sorogov-proposal-bonds \
             -p sorogov-treasury-strategies \
             -p sorogov-optimistic-governor \
-            -p sorogov-voting-rewards
+            -p sorogov-voting-rewards \
+            -p sorogov-guardian-council \
+            -p sorogov-treasury-streams
 
       - name: Check contract WASM sizes
         run: |

@@ -1433,6 +1433,7 @@ dependencies = [
  "libfuzzer-sys",
  "soroban-sdk",
  "sorogov-governor",
+ "sorogov-optimistic-governor",
  "sorogov-proposal-bonds",
  "sorogov-timelock",
  "sorogov-treasury",
@@ -1446,6 +1447,13 @@ version = "0.1.0"
 dependencies = [
  "soroban-sdk",
  "sorogov-timelock",
+]
+
+[[package]]
+name = "sorogov-optimistic-governor"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
 ]
 
 [[package]]

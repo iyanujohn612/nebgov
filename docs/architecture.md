@@ -96,6 +96,8 @@ When `use_commit_reveal` is enabled, proposals created afterward run in two wind
 
 #### Proposer reputation
 
+For the scoring formula, examples, and client interfaces, see [reputation.md](./reputation.md).
+
 The governor keeps a `ProposerReputation` record per proposer address, read with `get_proposer_reputation`. The record adjusts the proposal threshold: `propose()` compares the proposer's voting power against `get_effective_threshold(proposer)`, which is the flat `proposal_threshold` multiplied by the proposer's `threshold_multiplier_bps`. Proposers with no history use 1x.
 
 The score moves at these call sites:
@@ -132,7 +134,7 @@ See [Governor Factory](./governor-factory.md) for the entrypoints, deploy parame
 - `GovernorDeployed`: A new governor stack was deployed and registered
 
 #### Wrapper Contract
-Token wrapper that enables governance participation (see [token-votes-wrapper.md](./token-votes-wrapper.md)):
+Token wrapper that enables governance participation (see [token-votes-wrapper.md](./token-votes-wrapper.md) and the [token-votes reference](./token-votes.md)):
 - Token deposits and withdrawals
 - Delegation via wrapper
 - Voting power calculation
@@ -449,6 +451,20 @@ Primary database for indexed governance data:
 - Configuration changes
 - Treasury transfers
 - Indexer state
+
+**Table Ownership**
+
+Both the backend and indexer services access the same PostgreSQL database but maintain separate migration tracking tables (`pgmigrations_nebgov_backend` and `pgmigrations_nebgov_indexer`). To prevent schema conflicts, table ownership is defined as follows:
+
+| Table(s) | Owner | Reason |
+|----------|-------|--------|
+| `liquidity_events`, `swap_events`, `pool_fee_updates` | Indexer | Chain-derived data from liquidity contract events |
+| `reward_epochs`, `reward_claims`, `reward_pool_fundings` | Indexer | Chain-derived data from voting-rewards contract events |
+| `voting_reward_epochs`, `voting_reward_claims` | Backend | Application-level voting rewards (deprecated — migrate to indexer tables) |
+| All other governance tables | Indexer | Chain-derived data from governor and related contract events |
+| Notification, auth, relay, and dashboard tables | Backend | Application-level data |
+
+The backend should gradually migrate off its own voting-rewards tables and read from the indexer's `reward_*` tables instead. All chain-derived data is authoritative in the indexer and should not be duplicated in backend migrations.
 
 #### Redis Cache
 Caching layer for frequently accessed data:

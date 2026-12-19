@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { GovernorClient, VoteSupport, VoteType, computeQuadraticWeight, type Network } from "@nebgov/sdk";
+import { GovernorClient, VoteSupport, VoteType, computeQuadraticWeight, VotesClient, type Network } from "@nebgov/sdk";
 import { useWallet } from "../lib/wallet-context";
 import { useGovernorConfig } from "@/hooks/useGovernorConfig";
 import { useTranslations, useFormatter } from "next-intl";
@@ -76,8 +76,39 @@ export function VotingModal({
   const [estimatingFee, setEstimatingFee] = useState(false);
   const [estimatedFeeStroops, setEstimatedFeeStroops] = useState<bigint | null>(null);
   const [estimateError, setEstimateError] = useState<string | null>(null);
+  const [totalSupply, setTotalSupply] = useState<bigint | null>(null);
 
   useEffect(() => setSupport(preselectedSupport ?? null), [preselectedSupport]);
+
+  useEffect(() => {
+    if (!resolvedOpen) {
+      setTotalSupply(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadTotalSupply() {
+      try {
+        const client = governorClient ?? getGovernorClientFromEnv();
+        const votesClient = new VotesClient(client);
+        const supply = await votesClient.getTotalSupply();
+        if (!cancelled) {
+          setTotalSupply(supply);
+        }
+      } catch {
+        if (!cancelled) {
+          setTotalSupply(null);
+        }
+      }
+    }
+
+    void loadTotalSupply();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [governorClient, resolvedOpen]);
 
   useEffect(() => {
     if (!resolvedOpen || support === null || !resolvedDelegatee) {
@@ -164,13 +195,10 @@ export function VotingModal({
   const isQuadratic = voteType === VoteType.Quadratic;
   const quadraticWeight = isQuadratic ? computeQuadraticWeight(resolvedVotingPower) : null;
 
-  const totalSupplyRaw = process.env.NEXT_PUBLIC_TOTAL_SUPPLY; // optional, in tokens (raw units)
   const percentOfSupply = (() => {
     try {
-      if (!totalSupplyRaw) return null;
-      const total = BigInt(totalSupplyRaw);
-      if (total === 0n) return null;
-      return Number((resolvedVotingPower * 10000n) / total) / 100; // two decimals
+      if (!totalSupply || totalSupply === 0n) return null;
+      return Number((resolvedVotingPower * 10000n) / totalSupply) / 100; // two decimals
     } catch {
       return null;
     }

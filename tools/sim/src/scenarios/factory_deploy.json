@@ -1,0 +1,44 @@
+{
+  "name": "factory_deploy",
+  "description": "Governor factory deploys a complete governance stack (token-votes → timelock → governor) in one call, then runs a full proposal lifecycle through the deployed stack",
+  "seed": 10,
+  "governor_settings": {
+    "voting_delay": 1,
+    "voting_period": 10,
+    "quorum_numerator": 10,
+    "proposal_threshold": 100,
+    "vote_type": "Extended",
+    "proposal_grace_period": 1000,
+    "max_calldata_size": 10000,
+    "proposal_cooldown": 0,
+    "max_proposals_per_period": 5,
+    "proposal_period_duration": 10000
+  },
+  "actors": [
+    { "name": "alice", "initial_balance": 1000, "delegate_to": null, "role": "Proposer" },
+    { "name": "bob", "initial_balance": 500, "delegate_to": null, "role": "TokenHolder" },
+    { "name": "carol", "initial_balance": 300, "delegate_to": null, "role": "TokenHolder" }
+  ],
+  "steps": [
+    { "type": "DeployFactory" },
+    { "type": "FactoryDeploy", "actor": "alice", "token_symbol": "GOV", "governor_settings": { "voting_delay": 1, "voting_period": 10, "quorum_numerator": 10, "proposal_threshold": 100, "vote_type": "Extended", "proposal_grace_period": 1000, "max_calldata_size": 10000, "proposal_cooldown": 0, "max_proposals_per_period": 5, "proposal_period_duration": 10000 } },
+    { "type": "ExpectFactoryRegistry", "count": 1 },
+    { "type": "Delegate", "actor": "alice", "delegatee": "alice" },
+    { "type": "Delegate", "actor": "bob", "delegatee": "alice" },
+    { "type": "Delegate", "actor": "carol", "delegatee": "alice" },
+    { "type": "Propose", "actor": "alice", "targets": ["target"], "fn_names": ["noop"], "description": "Proposal through factory-deployed governor" },
+    { "type": "ExpectState", "proposal_id": 1, "expected_state": "Pending" },
+    { "type": "AdvanceLedger", "ledgers": 2 },
+    { "type": "ExpectState", "proposal_id": 1, "expected_state": "Active" },
+    { "type": "Vote", "actor": "alice", "proposal_id": 1, "support": "For" },
+    { "type": "Vote", "actor": "bob", "proposal_id": 1, "support": "For" },
+    { "type": "AdvanceLedger", "ledgers": 10 },
+    { "type": "AssertQuorumReached", "proposal_id": 1 },
+    { "type": "ExpectState", "proposal_id": 1, "expected_state": "Succeeded" },
+    { "type": "Queue", "actor": "alice", "proposal_id": 1 },
+    { "type": "ExpectState", "proposal_id": 1, "expected_state": "Queued" },
+    { "type": "AdvanceLedger", "ledgers": 1 },
+    { "type": "Execute", "actor": "alice", "proposal_id": 1 },
+    { "type": "ExpectState", "proposal_id": 1, "expected_state": "Executed" }
+  ]
+}

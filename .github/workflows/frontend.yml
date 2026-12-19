@@ -57,6 +57,9 @@ jobs:
       - name: Test
         run: pnpm test -- --ci
 
+      - name: Check security headers
+        run: node scripts/test-security-headers.mjs
+
       - name: Build
         env:
           NEXT_PUBLIC_NETWORK: testnet

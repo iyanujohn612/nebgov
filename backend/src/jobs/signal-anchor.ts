@@ -134,7 +134,7 @@ export class SignalAnchorService {
   private async finalizeEndedPolls(): Promise<void> {
     const { rows: polls } = await pool.query(
       `SELECT id, choices, snapshot_ledger, anchor_attempts FROM signaling_polls
-       WHERE finalized = FALSE AND end_time <= NOW()
+       WHERE finalized = FALSE AND anchored_tx_hash IS NULL AND end_time <= NOW()
          AND (next_anchor_at IS NULL OR next_anchor_at <= NOW())`,
     );
 

@@ -62,6 +62,7 @@ import {
   getVoteReason as _getVoteReason,
 } from "./voting";
 import {
+  isPaused as _isPaused,
   proposalThreshold as _proposalThreshold,
   getSettings as _getSettings,
   getProposalState as _getProposalState,
@@ -468,6 +469,11 @@ export class GovernorClient {
 
   async proposalThreshold(): Promise<bigint> {
     return _proposalThreshold(this);
+  }
+
+  /** Read whether governance actions are paused. */
+  async isPaused(): Promise<boolean> {
+    return _isPaused(this);
   }
 
   async getSettings(sourceAccount?: string): Promise<GovernorSettings> {

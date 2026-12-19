@@ -38,6 +38,14 @@ Supported actions are `Pause`, `Unpause`, `CancelActive`, `CancelQueued`,
 themselves council actions, so there is no unauthenticated administrative
 setter.
 
+## Pause semantics
+
+A Guardian pause does **not** block proposal creation (`propose`) or voting (`cast_vote`).
+The DAO remains operational while paused so that members can coordinate emergency responses,
+such as creating and voting on an unpause proposal. The pause mechanism only prevents
+governance from executing through the normal timelock workflow (`queue` and `execute` are
+gated by the pause flag), not from deliberating on new proposals.
+
 ## Dashboard
 
 The app serves the council at `/guardian`. Set

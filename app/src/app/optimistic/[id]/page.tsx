@@ -10,7 +10,7 @@ import toast from "react-hot-toast";
 import { OptimisticGovernorClient, VotesClient, subscribeToOptimisticObjectionCast } from "@nebgov/sdk";
 import { useWallet } from "../../../lib/wallet-context";
 import { readGovernorConfig, subscriptionOptsFromConfig } from "../../../lib/nebgov-env";
-import { useOptimisticProposal } from "../../../hooks/useOptimisticProposals";
+import { useOptimisticProposal, type OptimisticProposalStatus } from "../../../hooks/useOptimisticProposals";
 import { ChallengeCountdown } from "../../../components/ChallengeCountdown";
 import { useLedgerClock } from "../../../lib/hooks/useLedgerClock";
 import { useTranslations } from "next-intl";
@@ -28,19 +28,41 @@ export default function OptimisticProposalPage() {
   const [votingPower, setVotingPower] = useState<bigint | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [actionType, setActionType] = useState<"object" | "finalize" | "execute" | null>(null);
+  const [executionWindowLedgers, setExecutionWindowLedgers] = useState<number | null>(null);
   const t = useTranslations("optimistic");
   const tActions = useTranslations("actions");
 
   const STATE_LABELS: Record<string, string> = {
     challenge_window: t("stateChallengeWindow"),
+    objected: t("stateFrozen"),
     passed: t("statePassed"),
-    frozen: t("stateFrozen"),
     executed: t("stateExecuted"),
     cancelled: t("stateCancelled"),
+    expired: "Expired",
   };
 
   const hasObjected = !!publicKey && objections.some((o) => o.objector === publicKey);
   const challengeElapsed = !!proposal && currentLedger >= proposal.challengeEndLedger;
+  const executionDeadlineLedger = proposal && executionWindowLedgers ? proposal.challengeEndLedger + executionWindowLedgers : null;
+  const isExpired = executionDeadlineLedger !== null && currentLedger >= executionDeadlineLedger;
+  const displayState: OptimisticProposalStatus | "expired" = isExpired && proposal?.state === "passed" ? "expired" : proposal?.state;
+
+  useEffect(() => {
+    const config = readGovernorConfig();
+    if (!config?.optimisticGovernorAddress) {
+      setExecutionWindowLedgers(null);
+      return;
+    }
+    void (async () => {
+      try {
+        const client = new OptimisticGovernorClient(config);
+        const configData = await client.readConfig();
+        setExecutionWindowLedgers(configData.executionWindowLedgers);
+      } catch {
+        setExecutionWindowLedgers(null);
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     if (!publicKey || !proposal) {
@@ -181,12 +203,25 @@ export default function OptimisticProposalPage() {
         </div>
         <div>
           <dt className="text-sm text-slate-500">{t("stateLabel")}</dt>
-          <dd>{STATE_LABELS[proposal.state] ?? proposal.state}</dd>
+          <dd>{displayState === "expired" ? "Expired" : STATE_LABELS[displayState] ?? displayState}</dd>
         </div>
         <div>
           <dt className="text-sm text-slate-500">{t("totalObjectionWeight")}</dt>
           <dd>{proposal.objectionVotes.toString()}</dd>
         </div>
+        {proposal.state === "passed" && executionDeadlineLedger && (
+          <div>
+            <dt className="text-sm text-slate-500">Execution deadline</dt>
+            <dd>
+              {isExpired ? "Expired" : `Ledger ${executionDeadlineLedger}`}
+              {!isExpired && currentLedger && (
+                <span className="text-sm text-slate-500 ml-2">
+                  ({executionDeadlineLedger - currentLedger} ledgers remaining)
+                </span>
+              )}
+            </dd>
+          </div>
+        )}
       </dl>
 
       {proposal.state === "challenge_window" && (

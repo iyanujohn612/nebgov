@@ -165,6 +165,7 @@ DELAY="${VOTING_DELAY:-1}"
 PERIOD="${VOTING_PERIOD:-10}"
 QUORUM="${QUORUM_NUMERATOR:-0}"
 THRESHOLD="${PROPOSAL_THRESHOLD:-0}"
+PROPOSAL_GRACE="${PROPOSAL_GRACE_PERIOD:-120960}"
 
 info "Initializing governor (delay=$DELAY, period=$PERIOD, quorum=$QUORUM, threshold=$THRESHOLD) ..."
 stellar contract invoke \
@@ -179,6 +180,7 @@ stellar contract invoke \
   --voting_period "$PERIOD" \
   --quorum_numerator "$QUORUM" \
   --proposal_threshold "$THRESHOLD" \
+  --proposal_grace_period "$PROPOSAL_GRACE" \
   2>/dev/null && ok "governor initialized" \
   || warn "governor already initialized"
 

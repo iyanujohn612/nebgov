@@ -17,6 +17,9 @@ import {
   WrapperClient,
   ReputationClient,
   LiquidityClient,
+  CoSponsorshipClient,
+  VoteEscrowClient,
+  VotingRewardsClient,
   getNetworkPassphrase,
   type ConvictionVotingConfig,
   type DeploySettings,
@@ -606,6 +609,462 @@ export function createProgram(): Command {
           const format = parseChoice(options.format, "format", OUTPUT_FORMATS);
           const entry = await factoryClient(cfg).getGovernor(governorId);
           printGovernor(entry, cfg, format, global, `NebGov governor #${governorId}`);
+        }),
+    );
+
+  function coSponsorshipClient(cfg: NebGovCliConfig): CoSponsorshipClient {
+    return new CoSponsorshipClient({
+      network: cfg.network,
+      governorAddress: required(cfg, "governorAddress"),
+      timelockAddress: required(cfg, "timelockAddress"),
+      votesAddress: required(cfg, "votesAddress"),
+      coSponsorshipAddress: required(
+        cfg.coSponsorshipAddress,
+        "coSponsorshipAddress",
+      ),
+      indexerUrl: cfg.indexerUrl,
+      rpcUrl: cfg.rpcUrl,
+    });
+  }
+
+  /** `show`/`list` shape: draft plus expiryLedger surfaced explicitly per #1316's AC. */
+  function formatDraft(draft: {
+    id: bigint;
+    creator: string;
+    description: string;
+    expiryLedger: number;
+    createdLedger: number;
+    coSponsors: string[];
+    totalPower: bigint;
+    finalized: boolean;
+    cancelled: boolean;
+  }) {
+    return {
+      id: draft.id,
+      creator: draft.creator,
+      description: draft.description,
+      createdLedger: draft.createdLedger,
+      expiryLedger: draft.expiryLedger,
+      coSponsors: draft.coSponsors,
+      totalPower: draft.totalPower,
+      finalized: draft.finalized,
+      cancelled: draft.cancelled,
+    };
+  }
+
+  program
+    .command("drafts")
+    .description("Co-sponsorship draft commands")
+    .addCommand(
+      new Command("list")
+        .option("--status <status>", "active|finalized|cancelled|expired")
+        .option("--page <number>", "page number", "1")
+        .option("--limit <number>", "max drafts", "20")
+        .action(async (options) => {
+          const { global, cfg } = await context();
+          const limit = parsePositiveInt(options.limit, "limit");
+          const page = parsePositiveInt(options.page, "page");
+          const client = coSponsorshipClient(cfg);
+          const { data, pagination } = await client.listDrafts({
+            status: options.status,
+            page,
+            limit,
+          });
+          output({ drafts: data.map(formatDraft), pagination }, global);
+        }),
+    )
+    .addCommand(
+      new Command("show")
+        .argument("<draftId>", "draft id")
+        .action(async (draftId: string) => {
+          const { global, cfg } = await context();
+          const client = coSponsorshipClient(cfg);
+          const draft = await client.getDraft(parseU64(draftId, "draftId"));
+          const thresholdMet = await client.draftThresholdMet(parseU64(draftId, "draftId"));
+          output({ ...formatDraft(draft), thresholdMet }, global);
+        }),
+    )
+    .addCommand(
+      new Command("create")
+        .requiredOption("--description-file <file>", "draft description markdown/text file")
+        .option("--metadata-uri <uri>", "off-chain metadata URI", "")
+        .requiredOption("--target <address>", "target contract address")
+        .requiredOption("--fn <name>", "target function name")
+        .option("--calldata-hex <hex>", "hex calldata bytes (default empty)")
+        .option("--keypair <file>", "keypair file path")
+        .action(async (options) => {
+          const { global, cfg } = await context();
+          const target = parseContractAddress(options.target, "target");
+          const fn = parseFunctionName(options.fn, "fn");
+          const calldata = parseHex(options.calldataHex ?? "", "calldata-hex");
+          const description = await readFile(resolvePath(options.descriptionFile), "utf8");
+          const descriptionHash = createHash("sha256").update(description).digest();
+
+          if (global.dryRun) {
+            output(
+              {
+                action: "drafts.create",
+                descriptionHash: descriptionHash.toString("hex"),
+                target,
+                fn,
+                calldataHex: calldata.toString("hex"),
+              },
+              global,
+            );
+            return;
+          }
+
+          const keypairPath = options.keypair ?? cfg.keypairFile;
+          if (!keypairPath) throw new Error("Missing --keypair or NEBGOV_KEYPAIR_FILE");
+          const signer = await loadKeypair(keypairPath);
+          const client = coSponsorshipClient(cfg);
+          const draftId = await client.createDraft(
+            signer,
+            description,
+            descriptionHash,
+            options.metadataUri,
+            [target],
+            [fn],
+            [calldata],
+          );
+          output({ draftId }, global);
+        }),
+    )
+    .addCommand(
+      new Command("co-sponsor")
+        .argument("<draftId>", "draft id")
+        .requiredOption("--keypair <file>", "keypair file path")
+        .action(async (draftId: string, options) => {
+          const { global, cfg } = await context();
+          if (global.dryRun) {
+            output({ action: "drafts.co-sponsor", draftId }, global);
+            return;
+          }
+
+          const signer = await loadKeypair(options.keypair);
+          const client = coSponsorshipClient(cfg);
+          const hash = await client.coSponsor(signer, parseU64(draftId, "draftId"));
+          output({ ok: true, draftId, hash }, global);
+        }),
+    )
+    .addCommand(
+      new Command("withdraw")
+        .argument("<draftId>", "draft id")
+        .requiredOption("--keypair <file>", "keypair file path")
+        .action(async (draftId: string, options) => {
+          const { global, cfg } = await context();
+          if (global.dryRun) {
+            output({ action: "drafts.withdraw", draftId }, global);
+            return;
+          }
+
+          const signer = await loadKeypair(options.keypair);
+          const client = coSponsorshipClient(cfg);
+          const hash = await client.withdrawCoSponsorship(signer, parseU64(draftId, "draftId"));
+          output({ ok: true, draftId, hash }, global);
+        }),
+    )
+    .addCommand(
+      new Command("finalize")
+        .argument("<draftId>", "draft id")
+        .requiredOption("--keypair <file>", "keypair file path")
+        .action(async (draftId: string, options) => {
+          const { global, cfg } = await context();
+          if (global.dryRun) {
+            output({ action: "drafts.finalize", draftId }, global);
+            return;
+          }
+
+          const signer = await loadKeypair(options.keypair);
+          const client = coSponsorshipClient(cfg);
+          const proposalId = await client.finalizeDraft(signer, parseU64(draftId, "draftId"));
+          output({ draftId, proposalId }, global);
+        }),
+    )
+    .addCommand(
+      new Command("cancel")
+        .argument("<draftId>", "draft id")
+        .requiredOption("--keypair <file>", "keypair file path")
+        .action(async (draftId: string, options) => {
+          const { global, cfg } = await context();
+          if (global.dryRun) {
+            output({ action: "drafts.cancel", draftId }, global);
+            return;
+          }
+
+          const signer = await loadKeypair(options.keypair);
+          const client = coSponsorshipClient(cfg);
+          const hash = await client.cancelDraft(signer, parseU64(draftId, "draftId"));
+          output({ ok: true, draftId, hash }, global);
+        }),
+    );
+
+  program
+    .command("vote-escrow")
+    .description("Vote escrow commands")
+    .addCommand(
+      new Command("lock")
+        .requiredOption("--amount <amount>", "amount to lock")
+        .requiredOption("--duration <ledgers>", "duration in ledgers")
+        .option("--keypair <file>", "keypair file path")
+        .action(async (options) => {
+          const { global, cfg } = await context();
+          const voteEscrowAddress = cfg.voteEscrowAddress ?? process.env.NEBGOV_VOTE_ESCROW_ADDRESS;
+          const voteEscrow = new VoteEscrowClient({
+            network: cfg.network,
+            voteEscrowAddress: required(cfg, "voteEscrowAddress"),
+            rpcUrl: cfg.rpcUrl,
+          });
+
+          const amount = parseAmount(options.amount, "amount");
+          const duration = parseU32(options.duration, "duration");
+
+          if (global.dryRun) {
+            output({ action: "vote-escrow.lock", amount, duration }, global);
+            return;
+          }
+
+          const keypairPath = options.keypair ?? cfg.keypairFile;
+          if (!keypairPath) throw new Error("Missing --keypair or NEBGOV_KEYPAIR_FILE");
+          const signer = await loadKeypair(keypairPath);
+          const hash = await voteEscrow.createLock(signer, amount, duration);
+          output({ action: "vote-escrow.lock", amount, duration, hash }, global);
+        }),
+    )
+    .addCommand(
+      new Command("increase")
+        .requiredOption("--amount <amount>", "additional amount to lock")
+        .option("--keypair <file>", "keypair file path")
+        .action(async (options) => {
+          const { global, cfg } = await context();
+          const voteEscrowAddress = cfg.voteEscrowAddress ?? process.env.NEBGOV_VOTE_ESCROW_ADDRESS;
+          const voteEscrow = new VoteEscrowClient({
+            network: cfg.network,
+            voteEscrowAddress: required(cfg, "voteEscrowAddress"),
+            rpcUrl: cfg.rpcUrl,
+          });
+
+          const amount = parseAmount(options.amount, "amount");
+
+          if (global.dryRun) {
+            output({ action: "vote-escrow.increase", amount }, global);
+            return;
+          }
+
+          const keypairPath = options.keypair ?? cfg.keypairFile;
+          if (!keypairPath) throw new Error("Missing --keypair or NEBGOV_KEYPAIR_FILE");
+          const signer = await loadKeypair(keypairPath);
+          const hash = await voteEscrow.increaseLockAmount(signer, amount);
+          output({ action: "vote-escrow.increase", amount, hash }, global);
+        }),
+    )
+    .addCommand(
+      new Command("extend")
+        .requiredOption("--new-end-ledger <ledger>", "new end ledger sequence")
+        .option("--keypair <file>", "keypair file path")
+        .action(async (options) => {
+          const { global, cfg } = await context();
+          const voteEscrowAddress = cfg.voteEscrowAddress ?? process.env.NEBGOV_VOTE_ESCROW_ADDRESS;
+          const voteEscrow = new VoteEscrowClient({
+            network: cfg.network,
+            voteEscrowAddress: required(cfg, "voteEscrowAddress"),
+            rpcUrl: cfg.rpcUrl,
+          });
+
+          const newEndLedger = parseU32(options.newEndLedger, "new-end-ledger");
+
+          if (global.dryRun) {
+            output({ action: "vote-escrow.extend", newEndLedger }, global);
+            return;
+          }
+
+          const keypairPath = options.keypair ?? cfg.keypairFile;
+          if (!keypairPath) throw new Error("Missing --keypair or NEBGOV_KEYPAIR_FILE");
+          const signer = await loadKeypair(keypairPath);
+          const hash = await voteEscrow.extendLock(signer, newEndLedger);
+          output({ action: "vote-escrow.extend", newEndLedger, hash }, global);
+        }),
+    )
+    .addCommand(
+      new Command("withdraw")
+        .option("--keypair <file>", "keypair file path")
+        .action(async (options) => {
+          const { global, cfg } = await context();
+          const voteEscrowAddress = cfg.voteEscrowAddress ?? process.env.NEBGOV_VOTE_ESCROW_ADDRESS;
+          const voteEscrow = new VoteEscrowClient({
+            network: cfg.network,
+            voteEscrowAddress: required(cfg, "voteEscrowAddress"),
+            rpcUrl: cfg.rpcUrl,
+          });
+
+          if (global.dryRun) {
+            output({ action: "vote-escrow.withdraw" }, global);
+            return;
+          }
+
+          const keypairPath = options.keypair ?? cfg.keypairFile;
+          if (!keypairPath) throw new Error("Missing --keypair or NEBGOV_KEYPAIR_FILE");
+          const signer = await loadKeypair(keypairPath);
+          const hash = await voteEscrow.withdraw(signer);
+          output({ action: "vote-escrow.withdraw", hash }, global);
+        }),
+    )
+    .addCommand(
+      new Command("show")
+        .argument("[owner]", "owner address")
+        .option("--owner <address>", "owner address")
+        .action(async (argOwner: string | undefined, options) => {
+          const { global, cfg } = await context();
+          const voteEscrowAddress = cfg.voteEscrowAddress ?? process.env.NEBGOV_VOTE_ESCROW_ADDRESS;
+          const voteEscrow = new VoteEscrowClient({
+            network: cfg.network,
+            voteEscrowAddress: required(cfg, "voteEscrowAddress"),
+            rpcUrl: cfg.rpcUrl,
+          });
+
+          const owner =
+            argOwner ??
+            options.owner ??
+            (await defaultAccount(cfg));
+
+          if (!owner) throw new Error("Provide owner address or set NEBGOV_DEFAULT_ACCOUNT / keypair");
+
+          const [lock, votingPower] = await Promise.all([
+            voteEscrow.getLock(owner),
+            voteEscrow.getVotingPower(owner),
+          ]);
+          output({ owner, lock, votingPower }, global);
+        }),
+    );
+
+  program
+    .command("voting-rewards")
+    .description("Voting rewards commands")
+    .addCommand(
+      new Command("epochs")
+        .option("--epoch <id>", "epoch id to query")
+        .action(async (options) => {
+          const { global, cfg } = await context();
+          const votingRewardsAddress = cfg.votingRewardsAddress ?? process.env.NEBGOV_VOTING_REWARDS_ADDRESS;
+          const client = new VotingRewardsClient({
+            network: cfg.network,
+            governorAddress: cfg.governorAddress ?? "",
+            timelockAddress: cfg.timelockAddress ?? "",
+            votesAddress: cfg.votesAddress ?? "",
+            votingRewardsAddress: required(votingRewardsAddress, "votingRewardsAddress"),
+            backendUrl: cfg.backendUrl ?? process.env.NEBGOV_BACKEND_URL,
+            rpcUrl: cfg.rpcUrl,
+          });
+
+          if (options.epoch) {
+            const epoch = await client.getEpoch(parseU64(options.epoch, "epoch"));
+            output(epoch, global);
+          } else {
+            const [currentEpochId, availablePool] = await Promise.all([
+              client.getCurrentEpochId(),
+              client.getAvailablePool(),
+            ]);
+            const currentEpoch = await client.getEpoch(currentEpochId);
+            output({ currentEpochId, availablePool, currentEpoch }, global);
+          }
+        }),
+    )
+    .addCommand(
+      new Command("claims")
+        .argument("[address]", "claimant address")
+        .option("--address <address>", "claimant address")
+        .action(async (argAddress: string | undefined, options) => {
+          const { global, cfg } = await context();
+          const votingRewardsAddress = cfg.votingRewardsAddress ?? process.env.NEBGOV_VOTING_REWARDS_ADDRESS;
+          const client = new VotingRewardsClient({
+            network: cfg.network,
+            governorAddress: cfg.governorAddress ?? "",
+            timelockAddress: cfg.timelockAddress ?? "",
+            votesAddress: cfg.votesAddress ?? "",
+            votingRewardsAddress: required(votingRewardsAddress, "votingRewardsAddress"),
+            backendUrl: required(
+              cfg.backendUrl ?? process.env.NEBGOV_BACKEND_URL,
+              "backendUrl",
+            ),
+            rpcUrl: cfg.rpcUrl,
+          });
+
+          const address = argAddress ?? options.address ?? (await defaultAccount(cfg));
+
+          if (!address) throw new Error("Provide address or set NEBGOV_DEFAULT_ACCOUNT / keypair");
+
+          const rewards = await client.getClaimableRewards(address);
+          output(rewards, global);
+        }),
+    )
+    .addCommand(
+      new Command("claim")
+        .requiredOption("--epoch <id>", "epoch id")
+        .requiredOption("--amount <amount>", "claim amount")
+        .requiredOption("--proof <proof>", "Merkle proof (JSON string array or comma-separated hex strings)")
+        .option("--keypair <file>", "keypair file path")
+        .action(async (options) => {
+          const { global, cfg } = await context();
+          const votingRewardsAddress = cfg.votingRewardsAddress ?? process.env.NEBGOV_VOTING_REWARDS_ADDRESS;
+          const client = new VotingRewardsClient({
+            network: cfg.network,
+            governorAddress: cfg.governorAddress ?? "",
+            timelockAddress: cfg.timelockAddress ?? "",
+            votesAddress: cfg.votesAddress ?? "",
+            votingRewardsAddress: required(votingRewardsAddress, "votingRewardsAddress"),
+            rpcUrl: cfg.rpcUrl,
+          });
+
+          let proof: string[];
+          try {
+            proof = JSON.parse(options.proof);
+          } catch {
+            proof = options.proof.split(",").map((s: string) => s.trim()).filter(Boolean);
+          }
+
+          const epochId = parseU64(options.epoch, "epoch");
+          const amount = parseAmount(options.amount, "amount");
+
+          if (global.dryRun) {
+            output({ action: "voting-rewards.claim", epochId, amount, proof }, global);
+            return;
+          }
+
+          const keypairPath = options.keypair ?? cfg.keypairFile;
+          if (!keypairPath) throw new Error("Missing --keypair or NEBGOV_KEYPAIR_FILE");
+          const signer = await loadKeypair(keypairPath);
+          const hash = await client.claim(signer, epochId, amount, proof);
+          output({ action: "voting-rewards.claim", epochId, amount, hash }, global);
+        }),
+    )
+    .addCommand(
+      new Command("fund")
+        .requiredOption("--amount <amount>", "amount to fund")
+        .option("--keypair <file>", "keypair file path")
+        .action(async (options) => {
+          const { global, cfg } = await context();
+          const votingRewardsAddress = cfg.votingRewardsAddress ?? process.env.NEBGOV_VOTING_REWARDS_ADDRESS;
+          const client = new VotingRewardsClient({
+            network: cfg.network,
+            governorAddress: cfg.governorAddress ?? "",
+            timelockAddress: cfg.timelockAddress ?? "",
+            votesAddress: cfg.votesAddress ?? "",
+            votingRewardsAddress: required(votingRewardsAddress, "votingRewardsAddress"),
+            rpcUrl: cfg.rpcUrl,
+          });
+
+          const amount = parseAmount(options.amount, "amount");
+
+          if (global.dryRun) {
+            output({ action: "voting-rewards.fund", amount }, global);
+            return;
+          }
+
+          const keypairPath = options.keypair ?? cfg.keypairFile;
+          if (!keypairPath) throw new Error("Missing --keypair or NEBGOV_KEYPAIR_FILE");
+          const signer = await loadKeypair(keypairPath);
+          const hash = await client.fundPool(signer, amount);
+          output({ action: "voting-rewards.fund", amount, hash }, global);
         }),
     );
 
